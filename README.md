@@ -30,6 +30,7 @@ The [mcp-server](mcp-server/) folder is an MCP server for Claude Code, Claude De
 
 | API | What it does | Docs | Key |
 |-----|--------------|------|-----|
+| [Image Anonymizer](image-anonymizer/) | Blur faces and license plates in photos, any country | [ai-engine.net](https://ai-engine.net/apis/image-anonymizer?utm_source=github&utm_medium=referral&utm_campaign=api-examples) | [RapidAPI](https://rapidapi.com/ai-engine-ai-engine-default/api/image-anonymizer) |
 | [Face Analyzer](face-analyzer/) | Detect faces, estimate age, gender and emotion, compare and search faces | [ai-engine.net](https://ai-engine.net/apis/face-analyzer?utm_source=github&utm_medium=referral&utm_campaign=api-examples) | [RapidAPI](https://rapidapi.com/ai-engine-ai-engine-default/api/faceanalyzer-ai) |
 | [Face Swap](face-swap/) | Swap a face into a photo | [ai-engine.net](https://ai-engine.net/apis/face-swap?utm_source=github&utm_medium=referral&utm_campaign=api-examples) | [RapidAPI](https://rapidapi.com/ai-engine-ai-engine-default/api/deepfake-face-swap-ai) |
 | [Face Restoration](face-restoration/) | Restore blurry or old face photos | [ai-engine.net](https://ai-engine.net/apis/face-restoration?utm_source=github&utm_medium=referral&utm_campaign=api-examples) | [RapidAPI](https://rapidapi.com/ai-engine-ai-engine-default/api/face-restoration) |
