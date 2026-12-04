@@ -1,6 +1,7 @@
-"""MCP server for the AI Engine image APIs (background removal, OCR, NSFW detection)."""
+"""MCP server for the AI Engine image APIs (background removal, OCR, NSFW detection, ID documents)."""
 
 import os
+from datetime import date
 from pathlib import Path
 
 import requests
@@ -10,6 +11,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 BG_HOST = "background-removal-ai.p.rapidapi.com"
 OCR_HOST = "ocr-wizard.p.rapidapi.com"
 NSFW_HOST = "nsfw-detect3.p.rapidapi.com"
+ID_HOST = "id-document-ocr-verification.p.rapidapi.com"
+MAX_BODY = 4_500_000
 TIMEOUT = 120
 
 mcp = MCPServer(
@@ -17,7 +20,8 @@ mcp = MCPServer(
     instructions=(
         "Image tools from AI Engine. Pass a local file path or a public http(s) URL as `image`. "
         "Use remove_background for transparent PNG cutouts, extract_text and extract_pdf_text "
-        "to read text from images and scanned PDFs, and check_nsfw before publishing an image."
+        "to read text from images and scanned PDFs, check_nsfw before publishing an image, and parse_id "
+        "to check an ID document. parse_id returns no personal data unless detail='identity' is asked for."
     ),
     website_url="https://ai-engine.net",
 )
@@ -191,6 +195,86 @@ def check_nsfw(image: str) -> dict:
     labels = [{"name": l["Name"], "parent": l.get("ParentName", ""),
                "confidence": round(l["Confidence"], 1)} for l in body.get("ModerationLabels", [])]
     return {"safe": not labels, "labels": labels}
+
+
+def _age(birth, today):
+    b = date.fromisoformat(birth)
+    return today.year - b.year - ((today.month, today.day) < (b.month, b.day))
+
+
+def _mask(number):
+    return None if not number else "*" * max(len(number) - 4, 0) + number[-4:]
+
+
+@mcp.tool()
+def parse_id(images: list[str], detail: str = "verdict", min_age: int = 18) -> dict:
+    """Read and check an ID document: passport, ID card, driving licence or residence permit.
+
+    Privacy: everything this tool returns enters the conversation. With detail="verdict"
+    (default) it returns no name, no date of birth and no document number, only what is needed
+    to decide: document type, country, expired or not, holder old enough or not, and what to fix.
+    Use detail="identity" only when the user needs names and dates, for example to fill a form.
+    The document number is always masked except its last 4 characters.
+
+    Args:
+        images: 1 to 6 local paths or public URLs of ONE document (front, back, extra shots, PDF).
+        detail: "verdict" (default, no personal data) or "identity" (adds names and dates).
+        min_age: Age the holder must have reached today. Default 18.
+    """
+    if not 1 <= len(images) <= 6:
+        raise ToolError("Send 1 to 6 images of the same document.")
+    if detail not in ("verdict", "identity"):
+        raise ToolError('detail must be "verdict" or "identity"')
+    url = f"https://{ID_HOST}/parse-id"
+    if all(_is_url(i) for i in images):
+        r = requests.post(url, headers=_headers(ID_HOST), json={"image_urls": images}, timeout=TIMEOUT)
+    elif any(_is_url(i) for i in images):
+        raise ToolError("Use either local files or URLs in one call, not both.")
+    else:
+        paths = [_local(i) for i in images]
+        if sum(p.stat().st_size for p in paths) > MAX_BODY:
+            raise ToolError("Files are over 4.5 MB in total: resize photos to about 1600 px "
+                            "on the long side, or pass public URLs instead.")
+        files = [("images", (p.name, p.read_bytes())) for p in paths]
+        r = requests.post(url, headers=_headers(ID_HOST), files=files, timeout=TIMEOUT)
+    if r.status_code != 200:
+        raise ToolError(f"parse-id failed with HTTP {r.status_code}: {r.text[:300]}")
+    res = r.json()["result"]
+    f, v = res["fields"], res["verdict"]
+    birth = (f.get("birth_date") or {}).get("value")
+    old_enough = None if not birth else _age(birth, date.today()) >= min_age
+    if v["missing_critical_fields"] or "unread_field" in v["consistency_issues"]:
+        next_step = "ask for new photos of every side: some fields could not be read"
+    elif "multiple_documents" in v["consistency_issues"]:
+        next_step = "ask for one document at a time"
+    elif v["is_expired"]:
+        next_step = "ask for a document that is not expired"
+    elif old_enough is False:
+        next_step = f"holder is under {min_age}"
+    elif v["status"] != "ok":
+        next_step = "send to a person for manual review"
+    else:
+        next_step = "accept"
+    out = {
+        "next_step": next_step,
+        "document_type": res.get("document_type"),
+        "country": res.get("country"),
+        "sides": res.get("sides"),
+        "status": v["status"],
+        "is_expired": v["is_expired"],
+        f"age_{min_age}_or_over": old_enough,
+        "checked_by_mrz": sorted(k for k, x in f.items() if x["status"] in ("mrz_confirmed", "mrz_only")),
+        "missing_critical_fields": v["missing_critical_fields"],
+        "mismatched_fields": v["mismatched_fields"],
+        "consistency_issues": v["consistency_issues"],
+    }
+    if detail == "identity":
+        keep = ("last_name", "first_name", "birth_date", "expiry_date", "nationality", "sex")
+        out["fields"] = {k: {"value": f[k]["value"], "status": f[k]["status"]} for k in keep if k in f}
+        if "document_number" in f:
+            out["fields"]["document_number"] = {"value": _mask(f["document_number"]["value"]),
+                                                "status": f["document_number"]["status"]}
+    return out
 
 
 def main():
